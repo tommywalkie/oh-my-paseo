@@ -149,5 +149,6 @@ RUN claude --version \
 
 # Leave the image user as root: the Paseo base entrypoint needs root to prepare
 # mounted volumes, then drops the daemon and the agents to `paseo` itself.
+# hadolint ignore=DL3002
 USER root
 WORKDIR /workspace
