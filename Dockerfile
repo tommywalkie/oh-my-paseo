@@ -98,6 +98,7 @@ RUN git config --system init.defaultBranch main \
 # --- Tool directories owned by paseo (empty, so no heavy chown) ------------------------
 RUN install -d -o paseo -g paseo \
       /opt/uv-tools /opt/uv-python /opt/nvm /opt/cargo /opt/rustup /opt/dotnet \
+    && chown -R paseo:paseo /home/paseo \
     && printf '%s\n' \
          "export NVM_DIR=/opt/nvm" \
          '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"' \
