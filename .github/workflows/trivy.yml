@@ -1,0 +1,87 @@
+# Weekly vulnerability scan (Trivy) for oh-my-paseo.
+#
+# A `schedule` trigger only ever runs on the DEFAULT branch (main) — this
+# workflow never runs on pull requests or feature-branch pushes.
+# Manual runs are possible via workflow_dispatch.
+#
+# Findings are reported only (exit-code: 0): fixes are discussed with the
+# maintainer before being applied, never applied automatically.
+name: trivy-scan
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # every Monday at 06:00 UTC
+  workflow_dispatch:
+  pull_request: # TEMPORARY: enabled to validate the Trivy scan in PR CI, reverted after validation
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }} # e.g. <owner>/oh-my-paseo
+
+jobs:
+  trivy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Login to GHCR (read-only, to pull the published image)
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Only the published image is scanned. The action is pinned to a release
+      # tag: aquasecurity/trivy-action tags were hijacked in March 2026 (CVE-2026-33634).
+      - name: Trivy — scan the published image (latest tag, multi-arch manifest)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+          format: json
+          output: trivy-image.json
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: 0 # report only; fixes are discussed first
+
+      - name: Upload raw scan results as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-results
+          path: trivy-image.json
+          retention-days: 14
+
+      # Markdown report in the Actions job summary (mechanism: GitHub Docs
+      # "Workflow commands for GitHub Actions" -> $GITHUB_STEP_SUMMARY).
+      # Per Trivy target: section title, "Total: N (SEVERITY: x, ...)" paragraph,
+      # then the per-CVE table as Markdown. The top-level summary table is skipped.
+      - name: Vulnerability report (Markdown) in the job summary
+        run: |
+          {
+            echo "## Trivy vulnerability report — $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo
+            echo "Image scanned: \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest\` (multi-arch manifest: linux/amd64 + linux/arm64)."
+            echo "One section per target (layer/ecosystem inside the image), one row per CVE."
+            echo
+            jq -r '
+              .Results[] |
+              ("### \(.Target)" + "\n\n") +
+              (if ((.Vulnerabilities // []) | length) == 0
+               then "Total: 0 (no CRITICAL/HIGH findings)"
+               else "Total: \((.Vulnerabilities // []) | length) (\([(.Vulnerabilities // []) | group_by(.Severity)[] | "\(.[0].Severity): \(length)"] | join(", ")))"
+               end + "\n\n") +
+              "| Library | Vulnerability | Severity | Status | Installed version | Fixed version | Title |\n" +
+              "|---|---|---|---|---|---|---|\n" +
+              ([(.Vulnerabilities // [])[]
+                | "| \(.PkgName) | \(.VulnerabilityID) | \(.Severity) | \((.Status // "—")) | \(.InstalledVersion) | \((.FixedVersion // "—")) | \(((.Title // "") | gsub("\n"; " ") | gsub("\\|"; " "))) |"
+              ] | join("\n")) +
+              "\n"
+            ' trivy-image.json
+            echo "Raw JSON: artifact \`trivy-results\`. Report-only (exit-code 0): findings are discussed before any fix."
+          } >> "$GITHUB_STEP_SUMMARY"
