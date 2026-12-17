@@ -3,57 +3,55 @@
 # oh-my-paseo: child image of Paseo with agent CLIs + dev toolchains.
 # The base image is overridable (pin by sha256 digest recommended in prod):
 #   docker build --build-arg PASEO_BASE_IMAGE=ghcr.io/getpaseo/paseo@sha256:<digest> .
+#
+# Layout rule: everything that must survive a bind mount on /home/paseo lives in
+# /opt or /usr/local (baked into the image). /home/paseo/.stores only holds
+# caches that are created on demand at runtime and may be wiped safely.
 
 ARG PASEO_BASE_IMAGE=ghcr.io/getpaseo/paseo:latest
 FROM ${PASEO_BASE_IMAGE}
 
-# --- Build args: optional toolchains -----------------------------------------
+# --- Build args ------------------------------------------------------------------
+ARG INSTALL_VIBE=false
 ARG INSTALL_RUST=false
 ARG INSTALL_DOTNET=false
 ARG DOTNET_CHANNEL=10.0
 ARG INSTALL_GODOT=false
-ARG GODOT_VERSION=4.5.1-stable
+# Without the "-stable" suffix: it is added when building the file name.
+ARG GODOT_VERSION=4.5.1
 ARG NVM_VERSION=v0.40.1
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
 
-# --- Dependency stores (mounted as a volume, survive image updates) -----------
-ENV STORES_DIR=/home/paseo/.stores
-RUN mkdir -p "${STORES_DIR}" \
-    && chown -R paseo:paseo /home/paseo
+# --- Persistent tool locations (in the image, outside /home/paseo) ----------------
+ENV UV_TOOL_DIR=/opt/uv-tools \
+    UV_TOOL_BIN_DIR=/opt/uv-tools/bin \
+    UV_PYTHON_INSTALL_DIR=/opt/uv-python \
+    NVM_DIR=/opt/nvm \
+    CARGO_HOME=/opt/cargo \
+    RUSTUP_HOME=/opt/rustup \
+    DOTNET_ROOT=/opt/dotnet \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1
 
+# --- Runtime caches (live under /home/paseo, created on demand, disposable) --------
+ENV STORES_DIR=/home/paseo/.stores
 ENV npm_config_cache=${STORES_DIR}/npm-cache \
     PNPM_HOME=${STORES_DIR}/pnpm-home \
     npm_config_store_dir=${STORES_DIR}/pnpm-store \
     UV_CACHE_DIR=${STORES_DIR}/uv-cache \
-    UV_PYTHON_INSTALL_DIR=${STORES_DIR}/uv-python \
-    UV_TOOL_DIR=${STORES_DIR}/uv-tools \
-    UV_TOOL_BIN_DIR=${STORES_DIR}/uv-tools/bin \
-    NVM_DIR=${STORES_DIR}/nvm \
-    CARGO_HOME=${STORES_DIR}/cargo \
-    RUSTUP_HOME=${STORES_DIR}/rustup \
-    DOTNET_ROOT=${STORES_DIR}/dotnet \
     NUGET_PACKAGES=${STORES_DIR}/nuget-packages \
-    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
-    DOTNET_NOLOGO=1 \
     XDG_CACHE_HOME=${STORES_DIR}/cache
 
-# --- Base packages + GitHub CLI ------------------------------------------------
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      bash \
-      ca-certificates \
-      curl \
-      git \
-      gnupg \
-      jq \
-      less \
-      openssh-client \
-      python3 \
-      python3-pip \
-      python3-venv \
-      unzip \
-      build-essential \
+# --- Base packages + GitHub CLI (+ headers needed by the optional toolchains) ------
+RUN pkgs="bash ca-certificates curl git gnupg jq less openssh-client python3 python3-pip python3-venv unzip build-essential"; \
+    if [ "${INSTALL_RUST}" = "true" ]; then pkgs="$pkgs pkg-config libssl-dev"; fi; \
+    if [ "${INSTALL_DOTNET}" = "true" ]; then pkgs="$pkgs libicu-dev"; fi; \
+    apt-get update \
+    && apt-get install -y --no-install-recommends $pkgs \
     && mkdir -p -m 755 /etc/apt/keyrings \
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
        -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
@@ -64,94 +62,92 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get install -y --no-install-recommends gh \
     && rm -rf /var/lib/apt/lists/*
 
-# --- PNPM (via the base image's node) ------------------------------------------
-RUN npm install -g pnpm \
-    && mkdir -p "${PNPM_HOME}"
+# --- PNPM + agent CLIs (npm global, tied to the image) ------------------------------
+# NOTE: Paseo's docs install OpenCode as `opencode-ai`; `@opencode/cli` is kept
+# because it was validated by the previous CI run (it provides `opencode`).
+RUN npm install -g pnpm @anthropic-ai/claude-code @opencode/cli \
+    && npm cache clean --force
 
-# --- UV (Astral Python/package manager) ----------------------------------------
-RUN curl -LsSf https://astral.sh/uv/install.sh | HOME=/home/paseo sh \
-    && install -m 0755 /home/paseo/.local/bin/uv /usr/local/bin/uv \
-    && rm -f /home/paseo/.local/bin/uv
+# --- UV (Astral Python/package manager) ---------------------------------------------
+RUN curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
 
-# --- Mistral Vibe (installed with `uv tool`; binary copied into the image
-# --- layer so the stores can be a plain bind mount) -----------------------------
-RUN uv tool install mistral-vibe \
-    && cp -L "${UV_TOOL_BIN_DIR}/vibe" /usr/local/bin/vibe \
-    && chmod 0755 /usr/local/bin/vibe
+# --- Oh My Pi (OMP) ------------------------------------------------------------------
+# The variable must be set for `sh` (after the pipe), not for `curl`.
+RUN curl -fsSL https://omp.sh/install | PI_INSTALL_DIR=/usr/local/bin sh
 
-# --- NVM (in the stores) ----------------------------------------------------------
-# Only nvm itself is installed here; the first `nvm install --lts` happens at
-# runtime and lands in the stores volume (keeps the image small and the CI disk usage low).
-RUN mkdir -p "${NVM_DIR}" \
-    && curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh" \
-      | NVM_DIR="${NVM_DIR}" bash \
-    && printf '%s\n' \
-         "export NVM_DIR=${STORES_DIR}/nvm" \
-         '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"' \
-         > /etc/profile.d/nvm.sh
-
-# --- Agent CLIs (npm global, tied to the image) ----------------------------------
-RUN npm install -g \
-      @anthropic-ai/claude-code \
-      @opencode/cli
-
-# --- Oh My Pi (OMP) ---------------------------------------------------------------
-RUN PI_INSTALL_DIR=/usr/local/bin curl -fsSL https://omp.sh/install | sh
-
-# --- Rust (optional) --------------------------------------------------------------
-RUN if [ "${INSTALL_RUST}" = "true" ]; then \
-      apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev \
-      && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-         | RUSTUP_HOME="${RUSTUP_HOME}" CARGO_HOME="${CARGO_HOME}" sh -s -- -y --profile minimal --default-toolchain stable \
-      && rm -rf /var/lib/apt/lists/*; \
-    fi
-
-# --- .NET SDK (optional) ------------------------------------------------------------
-RUN if [ "${INSTALL_DOTNET}" = "true" ]; then \
-      apt-get update && apt-get install -y --no-install-recommends libicu-dev \
-      && curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh \
-      && bash /tmp/dotnet-install.sh --channel "${DOTNET_CHANNEL}" --install-dir "${DOTNET_ROOT}" \
-      && rm -rf /var/lib/apt/lists/* /tmp/dotnet-install.sh; \
-    fi
-
-# --- Godot headless (optional) ------------------------------------------------------
+# --- Godot headless (optional; installed as root, binary is small enough) -----------
 RUN if [ "${INSTALL_GODOT}" = "true" ]; then \
       case "$(dpkg --print-architecture)" in \
         amd64) GODOT_ARCH=x86_64 ;; \
-        arm64) GODOT_ARCH=aarch64 ;; \
-        *) echo "Unsupported architecture for Godot: $(dpkg --print-architecture)" && exit 1 ;; \
+        arm64) GODOT_ARCH=arm64 ;; \
+        *) echo "Unsupported architecture for Godot: $(dpkg --print-architecture)" >&2; exit 1 ;; \
       esac \
-      && curl -fsSL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}-stable_linux_headless.${GODOT_ARCH}.zip" -o /tmp/godot.zip \
-      && unzip -q /tmp/godot.zip -d /usr/local/bin \
-      && chmod +x /usr/local/bin/Godot_* \
+      && GODOT_BIN="Godot_v${GODOT_VERSION}-stable_linux.${GODOT_ARCH}" \
+      && curl -fsSL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/${GODOT_BIN}.zip" -o /tmp/godot.zip \
+      && mkdir -p /opt/godot \
+      && unzip -q /tmp/godot.zip -d /opt/godot \
+      && chmod +x "/opt/godot/${GODOT_BIN}" \
+      && ln -s "/opt/godot/${GODOT_BIN}" /usr/local/bin/godot \
       && rm -f /tmp/godot.zip; \
     fi
 
-# --- Global config -------------------------------------------------------------------
+# --- Global config ---------------------------------------------------------------------
 RUN git config --system init.defaultBranch main \
     && git config --system --add safe.directory '*'
 
-ENV PATH="${UV_TOOL_BIN_DIR}:${CARGO_HOME}/bin:${DOTNET_ROOT}:${PNPM_HOME}:/home/paseo/.local/bin:/usr/local/bin:${PATH}"
+# --- Tool directories owned by paseo (empty, so no heavy chown) ------------------------
+RUN install -d -o paseo -g paseo \
+      /opt/uv-tools /opt/uv-python /opt/nvm /opt/cargo /opt/rustup /opt/dotnet \
+    && printf '%s\n' \
+         "export NVM_DIR=/opt/nvm" \
+         '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"' \
+         > /etc/profile.d/nvm.sh
 
-# --- Build-time verification ------------------------------------------------------------
-RUN vibe --version \
-    && claude --version \
+# From here on, installs run as paseo: files are created with the right owner
+# and no recursive chown (which duplicates whole layers) is needed.
+USER paseo
+
+# --- Mistral Vibe (venv + Python live in /opt, so a bind mount on /home/paseo is safe)
+# UV_NO_CACHE: the 3 GB uv cache is never written to a layer.
+RUN if [ "${INSTALL_VIBE}" = "true" ]; then \
+      UV_NO_CACHE=1 uv tool install mistral-vibe; \
+    fi
+
+# --- NVM (only nvm itself; `nvm install --lts` happens at runtime) ----------------------
+# Node versions installed at runtime land in /opt/nvm and are lost when the
+# container is recreated (they are not in a volume).
+RUN curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh" \
+    | PROFILE=/dev/null bash
+
+# --- Rust (optional) ----------------------------------------------------------------------
+RUN if [ "${INSTALL_RUST}" = "true" ]; then \
+      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable; \
+    fi
+
+# --- .NET SDK (optional) ---------------------------------------------------------------------
+RUN if [ "${INSTALL_DOTNET}" = "true" ]; then \
+      curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh \
+      && bash /tmp/dotnet-install.sh --channel "${DOTNET_CHANNEL}" --install-dir "${DOTNET_ROOT}" \
+      && rm -f /tmp/dotnet-install.sh; \
+    fi
+
+ENV PATH="${UV_TOOL_BIN_DIR}:${CARGO_HOME}/bin:${DOTNET_ROOT}:${PNPM_HOME}:/home/paseo/.local/bin:${PATH}"
+
+# --- Build-time verification --------------------------------------------------------------------
+RUN claude --version \
     && opencode --version \
     && omp --version \
     && gh --version \
     && pnpm --version \
     && uv --version \
-    && . "${NVM_DIR}/nvm.sh" && nvm --version
-
-RUN if [ "${INSTALL_RUST}" = "true" ]; then cargo --version && rustc --version; fi \
+    && . "${NVM_DIR}/nvm.sh" && nvm --version \
+    && if [ "${INSTALL_VIBE}" = "true" ]; then vibe --version; fi \
+    && if [ "${INSTALL_RUST}" = "true" ]; then cargo --version && rustc --version; fi \
     && if [ "${INSTALL_DOTNET}" = "true" ]; then dotnet --version; fi \
     && if [ "${INSTALL_GODOT}" = "true" ]; then godot --headless --version; fi
 
-# --- Slim the image: drop the uv cache (installed tools keep working via hardlinks) --------
-RUN uv cache clean
-
-# --- Ownership + final user ---------------------------------------------------------------
-RUN chown -R paseo:paseo "${STORES_DIR}" /home/paseo
-
-USER paseo
+# Leave the image user as root: the Paseo base entrypoint needs root to prepare
+# mounted volumes, then drops the daemon and the agents to `paseo` itself.
+USER root
 WORKDIR /workspace
