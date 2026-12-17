@@ -15,6 +15,12 @@ services:
         INSTALL_RUST: "false"      # true to embed Rust (rustup/cargo in the stores)
         INSTALL_DOTNET: "false"    # true to embed the .NET SDK
         INSTALL_GODOT: "false"     # true to embed Godot headless
+        # Agent CLIs (default true; set "false" to skip one):
+        INSTALL_VIBE: "false"     # Mistral Vibe (opt-in: slow source build)
+        INSTALL_CLAUDE_CODE: "true" # Claude Code
+        INSTALL_CODEX: "true"      # OpenAI Codex
+        INSTALL_OPENCODE: "true"   # OpenCode
+        INSTALL_OMP: "true"        # Oh My Pi
     image: oh-my-paseo:latest
     pull_policy: never            # local build ; remove this line when using the CI image
     container_name: paseo

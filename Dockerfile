@@ -12,13 +12,21 @@ ARG PASEO_BASE_IMAGE=ghcr.io/getpaseo/paseo:latest
 FROM ${PASEO_BASE_IMAGE}
 
 # --- Build args ------------------------------------------------------------------
+# Agent CLIs, each individually selectable (default: all installed except Vibe,
+# which is opt-in because its sdist build is slow):
 ARG INSTALL_VIBE=false
+ARG INSTALL_CLAUDE_CODE=true
+ARG INSTALL_CODEX=true
+ARG INSTALL_OPENCODE=true
+ARG INSTALL_OMP=true
+# Optional toolchains (default: not installed):
 ARG INSTALL_RUST=false
 ARG INSTALL_DOTNET=false
 ARG DOTNET_CHANNEL=10.0
 ARG INSTALL_GODOT=false
 # Without the "-stable" suffix: it is added when building the file name.
 ARG GODOT_VERSION=4.5.1
+# Always installed regardless of args: gh, pnpm, uv, nvm
 ARG NVM_VERSION=v0.40.1
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -62,10 +70,13 @@ RUN pkgs="bash ca-certificates curl git gnupg jq less openssh-client python3 pyt
     && apt-get install -y --no-install-recommends gh \
     && rm -rf /var/lib/apt/lists/*
 
-# --- PNPM + agent CLIs (npm global, tied to the image) ------------------------------
+# --- PNPM (always) + agent CLIs via npm (each one is a build arg) -----------------
 # NOTE: Paseo's docs install OpenCode as `opencode-ai`; `@opencode/cli` is kept
 # because it was validated by the previous CI run (it provides `opencode`).
-RUN npm install -g pnpm @anthropic-ai/claude-code @opencode/cli \
+RUN npm install -g pnpm \
+    && if [ "${INSTALL_CLAUDE_CODE}" = "true" ]; then npm install -g @anthropic-ai/claude-code; fi \
+    && if [ "${INSTALL_CODEX}" = "true" ]; then npm install -g @openai/codex; fi \
+    && if [ "${INSTALL_OPENCODE}" = "true" ]; then npm install -g @opencode/cli; fi \
     && npm cache clean --force
 
 # --- UV (Astral Python/package manager) ---------------------------------------------
@@ -73,7 +84,9 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin U
 
 # --- Oh My Pi (OMP) ------------------------------------------------------------------
 # The variable must be set for `sh` (after the pipe), not for `curl`.
-RUN curl -fsSL https://omp.sh/install | PI_INSTALL_DIR=/usr/local/bin sh
+RUN if [ "${INSTALL_OMP}" = "true" ]; then \
+      curl -fsSL https://omp.sh/install | PI_INSTALL_DIR=/usr/local/bin sh; \
+    fi
 
 # --- Godot headless (optional; installed as root, binary is small enough) -----------
 RUN if [ "${INSTALL_GODOT}" = "true" ]; then \
@@ -109,7 +122,7 @@ RUN install -d -o paseo -g paseo \
 USER paseo
 
 # --- Mistral Vibe (venv + Python live in /opt, so a bind mount on /home/paseo is safe)
-# UV_NO_CACHE: the 3 GB uv cache is never written to a layer.
+# UV_NO_CACHE: the uv cache is never written to a layer.
 RUN if [ "${INSTALL_VIBE}" = "true" ]; then \
       UV_NO_CACHE=1 uv tool install mistral-vibe; \
     fi
@@ -136,9 +149,10 @@ RUN if [ "${INSTALL_DOTNET}" = "true" ]; then \
 ENV PATH="${UV_TOOL_BIN_DIR}:${CARGO_HOME}/bin:${DOTNET_ROOT}:${PNPM_HOME}:/home/paseo/.local/bin:${PATH}"
 
 # --- Build-time verification --------------------------------------------------------------------
-RUN claude --version \
-    && opencode --version \
-    && omp --version \
+RUN if [ "${INSTALL_CLAUDE_CODE}" = "true" ]; then claude --version; fi \
+    && if [ "${INSTALL_CODEX}" = "true" ]; then codex --version; fi \
+    && if [ "${INSTALL_OPENCODE}" = "true" ]; then opencode --version; fi \
+    && if [ "${INSTALL_OMP}" = "true" ]; then omp --version; fi \
     && gh --version \
     && pnpm --version \
     && uv --version \

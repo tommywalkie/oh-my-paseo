@@ -25,7 +25,7 @@ flowchart LR
 
 | | |
 |---|---|
-| **Agents** | Claude Code · OpenCode · Mistral Vibe · Oh My Pi |
+| **Agents** | Claude Code · Codex · OpenCode · Oh My Pi · Mistral Vibe — each one selectable via a build argument (see [Build and CI](docs/build-and-ci.md)) |
 | **Everyday tools** | `gh` · `pnpm` · `uv` · `nvm` · `git` · `python3` · `build-essential` |
 | **Optional toolchains** | Rust · .NET SDK · Godot (headless), enabled with build arguments |
 

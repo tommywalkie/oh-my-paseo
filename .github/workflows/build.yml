@@ -36,6 +36,31 @@ on:
         required: false
         type: boolean
         default: false
+      install_vibe:
+        description: "Embed Mistral Vibe (opt-in: slow sdist build)"
+        required: false
+        type: boolean
+        default: false
+      install_claude_code:
+        description: "Embed Claude Code"
+        required: false
+        type: boolean
+        default: true
+      install_codex:
+        description: "Embed OpenAI Codex"
+        required: false
+        type: boolean
+        default: true
+      install_opencode:
+        description: "Embed OpenCode"
+        required: false
+        type: boolean
+        default: true
+      install_omp:
+        description: "Embed Oh My Pi (OMP)"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -109,6 +134,11 @@ jobs:
             INSTALL_RUST=${{ inputs.install_rust || 'false' }}
             INSTALL_DOTNET=${{ inputs.install_dotnet || 'false' }}
             INSTALL_GODOT=${{ inputs.install_godot || 'false' }}
+            INSTALL_VIBE=${{ inputs.install_vibe || 'false' }}
+            INSTALL_CLAUDE_CODE=${{ inputs.install_claude_code || 'true' }}
+            INSTALL_CODEX=${{ inputs.install_codex || 'true' }}
+            INSTALL_OPENCODE=${{ inputs.install_opencode || 'true' }}
+            INSTALL_OMP=${{ inputs.install_omp || 'true' }}
           cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
           cache-to: type=gha,mode=max,scope=${{ env.PLATFORM_PAIR }}
           # Attestations are disabled on the per-arch images so the manifest merge

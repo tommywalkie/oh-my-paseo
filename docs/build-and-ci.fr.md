@@ -25,7 +25,11 @@ docker build \
 | Argument | Défaut | Effet |
 |---|---|---|
 | `PASEO_BASE_IMAGE` | `ghcr.io/getpaseo/paseo:latest` | Image de base (à épingler par digest en production) |
-| `INSTALL_VIBE` | `true` | Installe Mistral Vibe. Mettre `false` pour l'ignorer |
+| `INSTALL_VIBE` | `false` | Installe Mistral Vibe (opt-in : build source lent). Mettre `true` pour l'inclure |
+| `INSTALL_CLAUDE_CODE` | `true` | Installe Claude Code. Mettre `false` pour l'ignorer |
+| `INSTALL_CODEX` | `true` | Installe OpenAI Codex. Mettre `false` pour l'ignorer |
+| `INSTALL_OPENCODE` | `true` | Installe OpenCode. Mettre `false` pour l'ignorer |
+| `INSTALL_OMP` | `true` | Installe Oh My Pi. Mettre `false` pour l'ignorer |
 | `INSTALL_RUST` | `false` | Installe `rustup` et `cargo` |
 | `INSTALL_DOTNET` | `false` | Installe le SDK .NET |
 | `DOTNET_CHANNEL` | `10.0` | Canal .NET à installer |
