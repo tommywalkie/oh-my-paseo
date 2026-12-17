@@ -1,0 +1,11 @@
+# hadolint config: rules ignored on purpose for this dev image.
+ignored:
+  - DL3007 # FROM uses a build-arg base image (pin by digest in prod, by design)
+  - DL3008 # apt package versions intentionally unpinned (dev image rebuilt regularly)
+  - DL3016 # npm global installs intentionally unpinned (agent CLIs track the image)
+  - DL3059 # multiple consecutive RUN instructions (kept for readable layer history)
+  - DL3066 # USER by name on purpose (the base image defines the `paseo` user)
+  - DL4006 # SHELL not set (default /bin/sh is fine here)
+  - SC1091 # shellcheck: sourced file not found (nvm.sh lives in a volume at runtime)
+  - SC2016 # single-quoted printf args are literal shell snippets, not expansions
+  - SC2174 # `mkdir -p -m` on /etc/apt/keyrings: only the deepest dir needs the mode

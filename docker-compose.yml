@@ -1,0 +1,60 @@
+# Reference compose for a self-hosted deployment (Docker / Portainer)
+# with an external Traefik network. All personal values go through .env.
+#
+# Two modes:
+#   1. Local build : `docker compose up -d --build` (image `oh-my-paseo:latest`)
+#   2. CI image    : replace `image:` with `ghcr.io/<GHCR_OWNER>/oh-my-paseo:sha-<commit>`
+#                    (tag published by the GitHub CI, see .github/workflows/build.yml)
+
+services:
+  paseo:
+    build:
+      context: .
+      # Recommended prod pin: --build-arg PASEO_BASE_IMAGE=ghcr.io/getpaseo/paseo@sha256:<digest>
+      args:
+        INSTALL_RUST: "false"      # true to embed Rust (rustup/cargo in the stores)
+        INSTALL_DOTNET: "false"    # true to embed the .NET SDK
+        INSTALL_GODOT: "false"     # true to embed Godot headless
+    image: oh-my-paseo:latest
+    pull_policy: never            # local build ; remove this line when using the CI image
+    container_name: paseo
+    restart: unless-stopped
+    environment:
+      PASEO_PASSWORD: "${PASEO_PASSWORD}"
+      PASEO_RELAY_ENABLED: "true"
+      PASEO_RELAY_ENDPOINT: "paseo-relay:4000"
+      PASEO_RELAY_USE_TLS: "false"
+      PASEO_RELAY_PUBLIC_ENDPOINT: "${RELAY_HOST}:443"
+      PASEO_RELAY_PUBLIC_USE_TLS: "true"
+    volumes:
+      - ${DATA_DIR}/paseo/home:/home/paseo
+      - ${DATA_DIR}/paseo/stores:/home/paseo/.stores
+      - ${DATA_DIR}/paseo/workspace:/workspace
+    networks:
+      - paseo-internal
+    depends_on:
+      - paseo-relay
+
+  paseo-relay:
+    # ⚠ PIN IN PROD: replace `latest` with a digest, e.g. ghcr.io/getpaseo/paseo-relay@sha256:<digest>
+    image: ghcr.io/getpaseo/paseo-relay:latest
+    container_name: paseo-relay
+    restart: unless-stopped
+    networks:
+      - paseo-internal
+      - traefik
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=traefik"
+      - "traefik.http.routers.paseo-relay.rule=Host(`${RELAY_HOST}`)"
+      - "traefik.http.routers.paseo-relay.entrypoints=websecure"
+      - "traefik.http.routers.paseo-relay.tls=true"
+      # ⚠ SET IN .env: name of the certresolver defined in the Traefik config (CERT_RESOLVER)
+      - "traefik.http.routers.paseo-relay.tls.certresolver=${CERT_RESOLVER}"
+      - "traefik.http.services.paseo-relay.loadbalancer.server.port=4000"
+
+networks:
+  paseo-internal:
+    driver: bridge
+  traefik:
+    external: true
