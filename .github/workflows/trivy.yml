@@ -1,8 +1,8 @@
 # Weekly vulnerability scan (Trivy) for oh-my-paseo.
 #
-# A `schedule` trigger only ever runs on the DEFAULT branch (main) — this
-# workflow never runs on pull requests or feature-branch pushes.
-# Manual runs are possible via workflow_dispatch.
+# - pull_request: Trivy is a REQUIRED check on every PR (report-only, exit-code 0).
+# - schedule: cron only ever runs on the DEFAULT branch (main) — never on PRs.
+# - workflow_dispatch: manual runs.
 #
 # Findings are reported only (exit-code: 0): fixes are discussed with the
 # maintainer before being applied, never applied automatically.
@@ -12,7 +12,7 @@ on:
   schedule:
     - cron: "0 6 * * 1" # every Monday at 06:00 UTC
   workflow_dispatch:
-  pull_request: # TEMPORARY: enabled to validate the Trivy scan in PR CI, reverted after validation
+  pull_request:
 
 permissions:
   contents: read
@@ -49,6 +49,9 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: 0 # report only; fixes are discussed first
+          # Paseo's bundled esbuild binary (Go 1.23 stdlib CVEs) is not our code and
+          # never does network I/O as a build tool — excluded with this justification.
+          skip-files: "/opt/paseo/packages/server/node_modules/@esbuild/**"
 
       - name: Upload raw scan results as artifact
         uses: actions/upload-artifact@v4
@@ -60,26 +63,28 @@ jobs:
       # Markdown report in the Actions job summary (mechanism: GitHub Docs
       # "Workflow commands for GitHub Actions" -> $GITHUB_STEP_SUMMARY).
       # Per Trivy target: section title, "Total: N (SEVERITY: x, ...)" paragraph,
-      # then the per-CVE table as Markdown. The top-level summary table is skipped.
+      # then the per-CVE table as Markdown, sorted CRITICAL first. The top-level
+      # summary table is skipped.
       - name: Vulnerability report (Markdown) in the job summary
         run: |
           {
             echo "## Trivy vulnerability report — $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo
             echo "Image scanned: \`${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest\` (multi-arch manifest: linux/amd64 + linux/arm64)."
-            echo "One section per target (layer/ecosystem inside the image), one row per CVE."
+            echo "One section per target (layer/ecosystem inside the image), one row per CVE, CRITICAL first."
             echo
             jq -r '
               .Results[] |
+              ([(.Vulnerabilities // [])[] | . + {rank: (if .Severity == "CRITICAL" then 0 elif .Severity == "HIGH" then 1 else 2 end)}] | sort_by(.rank)) as $vulns |
               ("### \(.Target)" + "\n\n") +
-              (if ((.Vulnerabilities // []) | length) == 0
+              (if ($vulns | length) == 0
                then "Total: 0 (no CRITICAL/HIGH findings)"
-               else "Total: \((.Vulnerabilities // []) | length) (\([(.Vulnerabilities // []) | group_by(.Severity)[] | "\(.[0].Severity): \(length)"] | join(", ")))"
+               else "Total: \($vulns | length) (\([$vulns | group_by(.Severity)[] | "\(.[0].Severity): \(length)"] | join(", ")))"
                end + "\n\n") +
-              "| Library | Vulnerability | Severity | Status | Installed version | Fixed version | Title |\n" +
-              "|---|---|---|---|---|---|---|\n" +
-              ([(.Vulnerabilities // [])[]
-                | "| \(.PkgName) | \(.VulnerabilityID) | \(.Severity) | \((.Status // "—")) | \(.InstalledVersion) | \((.FixedVersion // "—")) | \(((.Title // "") | gsub("\n"; " ") | gsub("\\|"; " "))) |"
+              "| Library | Vulnerability | Severity | Status | Installed version | Fixed version | PkgPath | Title |\n" +
+              "|---|---|---|---|---|---|---|---|\n" +
+              ([$vulns[]
+                | "| \(.PkgName) | \(.VulnerabilityID) | \(.Severity) | \((.Status // "—")) | \(.InstalledVersion) | \((.FixedVersion // "—")) | \((.PkgPath // "—")) | \(((.Title // "") | gsub("\n"; " ") | gsub("\\|"; " "))) |"
               ] | join("\n")) +
               "\n"
             ' trivy-image.json
