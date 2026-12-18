@@ -51,6 +51,8 @@ RUN pkgs="bash ca-certificates curl git gnupg jq less openssh-client python3 pyt
     if [ "${INSTALL_RUST}" = "true" ]; then pkgs="$pkgs pkg-config libssl-dev"; fi; \
     if [ "${INSTALL_DOTNET}" = "true" ]; then pkgs="$pkgs libicu-dev"; fi; \
     apt-get update \
+    # Pull security updates for the base OS packages (Debian CVEs reported by Trivy)
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends $pkgs \
     && mkdir -p -m 755 /etc/apt/keyrings \
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
@@ -117,8 +119,12 @@ RUN if [ "${INSTALL_VIBE}" = "true" ]; then \
 # --- NVM (only nvm itself; `nvm install --lts` happens at runtime) ----------------------
 # Node versions installed at runtime land in /opt/nvm and are lost when the
 # container is recreated (they are not in a volume).
+# NODE_VERSION= (empty, for this script only): the base image already sets
+# NODE_VERSION (official node image), which nvm's install.sh would otherwise use to
+# install a SECOND, duplicate Node — duplicating every npm line in Trivy reports.
+# Paseo itself always runs on the base image's Node (/usr/local/bin via PATH).
 RUN curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh" \
-    | PROFILE=/dev/null bash
+    | PROFILE=/dev/null NODE_VERSION='' bash
 
 # --- Rust (optional) ----------------------------------------------------------------------
 RUN if [ "${INSTALL_RUST}" = "true" ]; then \
